@@ -1,49 +1,53 @@
 # Docker Installer for Linux
 
-A single bash script (`install-docker.sh`) to install the latest Docker Engine and Docker Compose on Linux servers, with support for both online and airgap (offline) deployments via the `--airgap` flag.
+A single bash script (`install.sh`) to install the latest Docker Engine and Docker Compose on Linux servers, with three modes for online and airgapped deployments.
 
 ## Quick Start
 
-**Online (requires internet)**:
+**Online (requires internet)**
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ongtungduong/docker-installer/main/install-docker.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ongtungduong/docker-installer/main/install.sh | bash
 ```
 
-**Airgap (offline)**:
-1. On internet-connected machine: `bash install-docker.sh --airgap --prepare`
-2. Transfer directory to offline server
-3. Run: `bash install-docker.sh --airgap ./docker-*`
+**Airgap**
+
+1. On a connected Linux machine, run `./install.sh prepare`.
+2. Transfer `install.sh` and the generated bundle directory to the target.
+3. On the target, run `./install.sh offline <bundle-directory>`.
 
 ## Features
 
 - **Online Installation (default)**: Installs Docker directly via the official APT or DNF repositories.
-- **Airgap/Offline (`--airgap`)**: Downloads packages for offline use (`--airgap --prepare`) or installs from previously downloaded packages (`--airgap <dir>`).
+- **Prepare** downloads the five Docker packages concurrently and publishes the bundle once all files are ready. **Offline** installs those packages with repositories disabled.
 - **GPG Verification**: Validates Docker's official GPG fingerprint (apt and dnf) and aborts on mismatch.
 - **SHA256 Checksums**: Integrity checking for offline packages (required unless `--allow-unverified`).
-- **Automated Testing**: CI matrix validates on 14 Linux distributions (plus arm64 airgap installs on Ubuntu 24.04 and Fedora 44).
+- **Automated Testing**: CI matrix validates on 14 Linux distributions (plus arm64 coverage on Ubuntu 24.04 and Fedora 44).
 
 ## Prerequisites
 
-- Root or sudo privileges (for installation)
+- Root or sudo privileges for `online` and `offline`.
+- `prepare` needs internet access, curl, GNU coreutils, and GnuPG for RPM bundles.
 - Bash 4.3+ (standard on all supported distros)
-- No existing Docker installation and no conflicting packages (`docker.io`, `docker-compose`, `docker-compose-v2`, `docker-doc`, `podman-docker`, `containerd`, `runc`, `podman`, …). The installer lists them with the removal command and aborts; it never removes them itself. Use `--upgrade` for an existing Docker CE install.
+- For `online`, remove any conflicting packages reported by the installer first. Use `--upgrade` for an existing Docker CE installation.
+- For `offline`, install any required base OS dependencies on the target before running the script.
 
 ## Usage
 
 ### 1. Online Installation
 
-To install Docker Engine directly on your Linux machine:
+Run `./install.sh` or `./install.sh online` to install from Docker's repository.
 
 ```bash
-bash <(curl -sSL https://raw.githubusercontent.com/ongtungduong/docker-installer/main/install-docker.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/ongtungduong/docker-installer/main/install.sh)
 ```
 
 #### Flags
 
 | Flag | Description | Example |
 | ---- | ----------- | ------- |
-| `-y, --yes` | Non-interactive mode — skip all confirmation prompts. | `--yes` |
-| `--version <ver>` | Pin `docker-ce` and `docker-ce-cli` to this package version (other packages follow the repo). apt: `5:29.8.2-1~ubuntu.24.04~noble`; dnf: `3:29.8.2-1.el9`. | `--version 5:29.8.2-1~ubuntu.24.04~noble` |
+| `-y, --yes` | Accept package-manager prompts. This is the default. | `--yes` |
+| `--version <ver>` | Pin `docker-ce` and `docker-ce-cli` to this package version. Use a value such as `5:29.8.2-1~ubuntu.24.04~noble` for APT or `29.8.2-1.el9` for DNF. | `--version 5:29.8.2-1~ubuntu.24.04~noble` |
 | `--upgrade` | Upgrade Docker if already installed (instead of aborting). | `--upgrade` |
 | `-h, --help` | Show help message. | `--help` |
 
@@ -51,13 +55,13 @@ bash <(curl -sSL https://raw.githubusercontent.com/ongtungduong/docker-installer
 
 ```bash
 # Non-interactive install (useful for scripts/CI)
-bash <(curl -sSL https://raw.githubusercontent.com/ongtungduong/docker-installer/main/install-docker.sh) --yes
+bash <(curl -sSL https://raw.githubusercontent.com/ongtungduong/docker-installer/main/install.sh) --yes
 
 # Install a specific Docker version
-bash install-docker.sh --version 5:29.8.2-1~ubuntu.24.04~noble
+./install.sh --version 5:29.8.2-1~ubuntu.24.04~noble
 
 # Upgrade existing Docker installation
-bash install-docker.sh --upgrade --yes
+./install.sh --upgrade --yes
 ```
 
 #### Supported Distributions
@@ -71,7 +75,7 @@ bash install-docker.sh --upgrade --yes
 | **CentOS Stream**   | 9, 10                                     | x86_64, aarch64 | dnf            |
 | **Fedora**          | 43, 44, 45                                  | x86_64, aarch64 | dnf            |
 
-Docker also publishes s390x (Ubuntu, RHEL) and ppc64le (Ubuntu, Debian, Fedora, CentOS) packages; `--prepare` passes these architectures through, but this repo's CI covers amd64 and arm64 only.
+Docker also publishes s390x (Ubuntu, RHEL) and ppc64le (Ubuntu, Debian, Fedora, CentOS) packages; `prepare` passes these architectures through, but this repo's CI covers amd64 and arm64 only.
 
 **Total CI coverage**: one job per distribution (14 + 2 arm64), each running a real end-to-end airgap install followed by an online install = 16 install jobs, plus a ShellCheck lint job.
 
@@ -79,15 +83,15 @@ Docker also publishes s390x (Ubuntu, RHEL) and ppc64le (Ubuntu, Debian, Fedora, 
 
 #### Option A: Download a prebuilt bundle (easiest)
 
-Each [release](https://github.com/ongtungduong/docker-installer/releases) ships a
-self-contained `.tar.gz` per distro and architecture (amd64 + arm64), bundling the
-Docker packages, `checksums.sha256` (plus `docker.gpg` for RPM bundles), and `install-docker.sh`:
+Each release ships a
+`.tar.gz` per distro and architecture (amd64 + arm64), containing the
+Docker packages, `checksums.sha256` (plus `docker.gpg` for RPM bundles), and `install.sh`. [GitHub Releases](https://github.com/ongtungduong/docker-installer/releases)
 
 ```bash
 # On the offline server (example: Ubuntu 24.04 amd64)
 tar -xzf docker-ubuntu-noble-amd64.tar.gz
 cd docker-ubuntu-noble-amd64
-sudo ./install-docker.sh --airgap "$(pwd)"
+sudo ./install.sh offline .
 ```
 
 Verify a download against the release's `SHA256SUMS.txt` before transferring (see Security Notes).
@@ -96,60 +100,58 @@ Verify a download against the release's `SHA256SUMS.txt` before transferring (se
 
 #### Step 1: Prepare Packages
 
-On an internet-connected machine, download Docker packages:
+Run `prepare` on an internet-connected machine. It defaults to the host's OS, version, and architecture. When targeting a different OS, pass its version or codename explicitly.
 
 ```bash
 # Auto-detect current OS and download packages
-bash install-docker.sh --airgap --prepare
+./install.sh prepare
 
 # Or specify target OS, version, and architecture explicitly
-bash install-docker.sh --airgap --prepare --os ubuntu --os-version noble --arch amd64
+./install.sh prepare --os ubuntu --os-version noble --arch amd64
 
 # Preview what would be downloaded (dry-run)
-bash install-docker.sh --airgap --prepare --os fedora --os-version 44 --arch x86_64 --dry-run
+./install.sh prepare --os fedora --os-version 44 --arch x86_64 --dry-run
 ```
 
-**Output**: A directory like `docker-ubuntu-noble-amd64-20260322/` containing:
-- 5 Docker packages (docker-ce, docker-ce-cli, containerd.io, buildx-plugin, compose-plugin)
-- `checksums.sha256` file for integrity verification
-- `docker.gpg` (RPM only): Docker's RPM repo key, fingerprint-verified at prepare time
+The output directory is named like `docker-ubuntu-noble-amd64-20260322/`. If that path already exists, `prepare` exits with an error. Move it aside or run the command from a different working directory. The bundle contains these files.
+
+- Five packages named `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, and `docker-compose-plugin`
+- `checksums.sha256`, the integrity manifest for the packages and bundled key
+- `docker.gpg` for RPM bundles, with its fingerprint verified during preparation
 
 #### Step 2: Transfer to Offline Server
 
-Copy the prepared directory to the target server (USB drive, network transfer, etc.):
+Copy `install.sh` and the prepared directory to the target server.
 
 ```bash
-scp -r docker-ubuntu-noble-amd64-20260322/ user@offline-server:/tmp/
+scp -r install.sh docker-ubuntu-noble-amd64-20260322/ user@offline-server:/tmp/
 ```
 
 #### Step 3: Install on Offline Server
 
-On the airgapped server:
+On the airgapped server, install any required base OS dependencies from local media or packages before running the installer.
 
 ```bash
-bash install-docker.sh --airgap /tmp/docker-ubuntu-noble-amd64-20260322
+/tmp/install.sh offline /tmp/docker-ubuntu-noble-amd64-20260322
 ```
 
-The script will:
-1. Verify SHA256 checksums against `checksums.sha256`. The install aborts if the file is missing unless `--allow-unverified` is passed. RPM bundles also import the bundled `docker.gpg`.
-2. Auto-detect `.deb` or `.rpm` packages and install them.
+The script performs these steps.
+
+1. Verify SHA256 checksums against `checksums.sha256`. Use `--allow-unverified` to install without a manifest. A manifest that is present must pass validation. If the RPM bundle contains `docker.gpg`, the installer imports the key and verifies the RPMs.
+2. Install the local `.deb` or `.rpm` packages with repositories disabled.
 3. Enable Docker & containerd services to start on boot.
-4. Configure docker group for non-root access.
+4. Add the invoking user to the docker group when the script is run as a non-root user.
 
-#### Airgap Mode Flags
+#### Prepare and offline options
 
-Pass `--airgap` first, then either `--prepare` (with the flags below) to download, or a package directory to install offline.
-
-| Flag | Description | Example |
-| ---- | ----------- | ------- |
-| `--airgap` | Activate airgap mode (prepend to all airgap commands). | `--airgap` |
-| `--prepare` | Download mode (used with `--airgap`). | `--airgap --prepare` |
-| `--os <os>` | Target OS: ubuntu, debian, raspbian, rhel, centos, fedora | `--os ubuntu` |
-| `--os-version <ver>` | OS version/codename: noble (24.04), resolute (26.04), stonking (26.10), 10 (RHEL 10), 45 (Fedora 45) | `--os-version noble` |
-| `--arch <arch>` | Architecture: amd64, arm64, x86_64, aarch64, armhf, ppc64le/ppc64el, s390x | `--arch amd64` |
-| `--allow-unverified` | Install even if `checksums.sha256` is missing (no integrity check; use only for packages you obtained and verified yourself). | `--airgap <dir> --allow-unverified` |
-| `--dry-run` | Show what would download without actually downloading. | `--dry-run` |
-| `-h, --help` | Show help. | `--help` |
+| Mode | Flag | Description | Example |
+| ---- | ---- | ----------- | ------- |
+| Prepare | `--os <os>` | Target OS. Use ubuntu, debian, raspbian, rhel, centos, or fedora. | `--os ubuntu` |
+| Prepare | `--os-version <ver>` | Target codename for APT or major version for DNF. | `--os-version noble` |
+| Prepare | `--arch <arch>` | Target architecture. Defaults to the host architecture. | `--arch amd64` |
+| Prepare | `--dry-run` | Read the package index and list downloads without writing files. | `prepare --dry-run` |
+| Offline | `--allow-unverified` | Allow a missing `checksums.sha256` for packages you verified separately. | `offline --allow-unverified <dir>` |
+| Both | `-h, --help` | Show help. | `--help` |
 
 #### Supported Architectures
 
@@ -168,15 +170,14 @@ After installation, verify Docker is working:
 
 ```bash
 docker --version
-docker run hello-world
 docker compose version
 ```
 
-If using non-root mode, you may need to log out and back in to apply docker group permissions.
+On a connected host, run `docker run hello-world` to also test pulling and running an image. On an isolated host, use an image already available locally. Log out and back in to apply new docker group permissions.
 
 ## Security Notes
 
-- **docker group is root-equivalent**: any member can mount the host filesystem into a container. The installer adds your user to the group and prints a warning; add only trusted users.
+- **The docker group has root-equivalent privileges.** Members can mount the host filesystem into a container. The installer adds the invoking user when run as a non-root user and prints a warning.
 - **Firewall bypass**: ports published by containers bypass `ufw`/`firewalld` rules. Docker supports only `iptables-nft` and `iptables-legacy` (rules created with native nft are unsupported). Restrict published ports via the `DOCKER-USER` chain.
 - **Airgap authenticity**: DEB bundles carry checksums only (integrity, not authenticity); RPM bundles additionally carry the repo key and are signature-checked on install. Verify the downloaded bundle against the release `SHA256SUMS.txt`, and keep `--allow-unverified` for packages you vetted yourself.
 - **Pin the installer when using `curl | bash`**: replace `main` in the URL with a release tag or commit SHA so the script cannot change under you.
@@ -194,13 +195,14 @@ For more information:
 
 | Issue | Solution |
 | ----- | -------- |
-| **"Docker is already installed"** | Use `--upgrade` flag to update existing installation, or uninstall first: `apt remove docker-ce` or `dnf remove docker-ce` |
+| **"Docker is already installed" (online)** | Use `./install.sh online --upgrade` to update the existing installation. |
 | **Permission denied on docker commands** | User not in docker group; log out and back in, or `newgrp docker` |
-| **"gpg" missing** | The installer installs `gnupg` (apt) / `gnupg2` (dnf) itself to verify Docker's repo key; if that fails, install gpg manually and re-run |
+| **"gpg" missing** | Install GnuPG on the connected machine to prepare RPM bundles. Offline installation uses GnuPG when available to check the bundled RPM key fingerprint. |
 | **"Conflicting packages found"** | Remove the listed packages (the message prints the command), then re-run; the installer never removes them automatically |
-| **"checksums.sha256 not found" (airgap)** | Re-run `--airgap --prepare` or use a release bundle; pass `--allow-unverified` only for packages you verified yourself |
-| **Checksum mismatch (airgap)** | Package corrupted during transfer; re-download via `--airgap --prepare` |
-| **systemctl not available (containers)** | Expected in CI/Docker containers; services won't auto-start but installation succeeds |
+| **"checksums.sha256 not found" (airgap)** | Re-run `prepare` or use a release bundle; pass `--allow-unverified` only for packages you verified yourself |
+| **Checksum mismatch (airgap)** | Download the release again or generate a fresh bundle with `prepare`. |
+| **Offline APT/DNF install failed** | Check that the bundle matches the target OS and architecture. Install missing OS dependencies locally and retry. |
+| **Failed to enable Docker and containerd** | Run on a Linux host with systemd. CI mocks service activation inside containers. |
 
 ## Disclaimer
 

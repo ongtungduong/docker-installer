@@ -5,15 +5,16 @@
 ### Prerequisites
 
 - Bash 4.3+ (Ubuntu 22.04+ has 5.1+)
-- sudo or root access
-- curl installed
+- sudo or root access for `online` and `offline`
+- Internet access, curl and GNU coreutils for `prepare`, plus GnuPG for RPM bundles
+- Required base OS dependencies installed on the offline target
 
 ### Syntax Validation
 
 Before committing, validate bash syntax:
 
 ```bash
-bash -n install-docker.sh
+bash -n install.sh
 ```
 
 No output = syntax OK. Any errors will be printed.
@@ -26,16 +27,17 @@ No output = syntax OK. Any errors will be printed.
 
 ```bash
 # Test help
-bash install-docker.sh --help
+./install.sh --help
+./install.sh online --help
 
 # Test non-interactive installation
-bash install-docker.sh --yes
+./install.sh --yes
 
-# Test with specific version (requires valid version string)
-bash install-docker.sh --version 5:29.8.2-1~ubuntu.24.04~noble
+# On a fresh host, test with a specific version from the repository
+./install.sh --version 5:29.8.2-1~ubuntu.24.04~noble
 
 # Test upgrade flag (after initial install)
-bash install-docker.sh --upgrade
+./install.sh --upgrade
 
 # Verify installation
 docker --version
@@ -44,14 +46,14 @@ docker compose version
 
 **Expected output**:
 ```
-[INFO] Detecting OS…
+[INFO] Detected OS: ubuntu
 [INFO] Installing prerequisites…
 [INFO] Adding Docker GPG key…
 [INFO] Verifying Docker GPG key fingerprint…
+...
 [INFO] Adding Docker APT repository…
 [INFO] Installing Docker Engine…
-[INFO] Enabling Docker & containerd on boot…
-[INFO] Configuring Docker for non-root usage (adding to 'docker' group)…
+[INFO] Enabling Docker and containerd…
 [INFO] Docker installed successfully!
 ```
 
@@ -72,48 +74,48 @@ sudo dnf remove -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin do
 
 ```bash
 # Auto-detect current OS
-bash install-docker.sh --airgap --prepare
+./install.sh prepare
 
 # Explicit OS/version/arch
-bash install-docker.sh --airgap --prepare --os ubuntu --os-version noble --arch amd64
+./install.sh prepare --os ubuntu --os-version noble --arch amd64
 
 # Dry-run (show what would download, don't actually download)
-bash install-docker.sh --airgap --prepare --os fedora --os-version 44 --arch x86_64 --dry-run
+./install.sh prepare --os fedora --os-version 44 --arch x86_64 --dry-run
 
 # Prepare for Raspberry Pi (armhf)
-bash install-docker.sh --airgap --prepare --os raspbian --os-version bookworm --arch armhf
+./install.sh prepare --os raspbian --os-version bookworm --arch armhf
 ```
 
 **Expected output**:
 ```
-[INFO] Target OS: ubuntu | Version: noble | Arch: amd64
-[INFO] Preparing airgap files in ./docker-ubuntu-noble-amd64-20260322
-[INFO] Fetching index from https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/
-[INFO] Finding latest package for: docker-ce
-[INFO] Downloading docker-ce_27.5.1_3~0~ubuntu-noble_amd64.deb…
+[INFO] Reading package index: https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/
+[INFO] Downloading docker-ce_<version>_amd64.deb…
 ...
-[INFO] Generating SHA256 checksums…
-[INFO] Completed! All files downloaded to ./docker-ubuntu-noble-amd64-20260322
-[INFO] Checksums saved to ./docker-ubuntu-noble-amd64-20260322/checksums.sha256
+[INFO] Bundle ready at ./docker-ubuntu-noble-amd64-20260322
 ```
 
-**Install mode (on airgap/offline machine)**:
+Preparation downloads the five packages concurrently, then writes the SHA256 manifest and publishes the completed bundle. Move an existing bundle aside or prepare from a new working directory.
+
+**Install on the isolated host**
+
+Install missing OS dependencies using local media or packages first. The offline command disables APT or DNF repositories.
 
 ```bash
-# Copy the prepared directory to the target server:
-# scp -r docker-ubuntu-noble-amd64-20260322 user@airgap-host:/tmp/
+# On the connected machine
+scp -r install.sh docker-ubuntu-noble-amd64-20260322 user@airgap-host:/tmp/
 
-# On the airgap host, install:
-sudo bash install-docker.sh --airgap /tmp/docker-ubuntu-noble-amd64-20260322
+# On the airgap host
+sudo /tmp/install.sh offline /tmp/docker-ubuntu-noble-amd64-20260322
 ```
+
+When using a release archive, extract it, enter the bundle directory, and run `sudo ./install.sh offline .`.
 
 **Expected output**:
 ```
 [INFO] Verifying SHA256 checksums…
-[INFO] All checksums verified.
-[INFO] Found 5 .deb packages. Installing with dpkg…
-[INFO] Enabling Docker & containerd on boot…
-[INFO] Configuring Docker for non-root usage (adding to 'docker' group)…
+[INFO] Installing local DEB packages…
+...
+[INFO] Enabling Docker and containerd…
 [INFO] Docker installed successfully (offline)!
 ```
 
@@ -166,8 +168,7 @@ install steps, the job adds CentOS Stream 10 `BaseOS`/`AppStream`
 repos (binary-compatible with RHEL 10) so those runtime deps resolve. The repo
 is written with `gpgcheck=0`, which is test-only.
 
-A separate `lint` job runs `shellcheck install-docker.sh`. All actions are pinned
-by commit SHA.
+A separate `lint` job checks syntax, ShellCheck, executability, help in each mode, and rejection of an offline command with a missing directory. All actions are pinned by commit SHA.
 
 ### What Each Job Does
 
@@ -175,14 +176,15 @@ Every `distros` job runs, in a fresh container:
 
 1. **Install prerequisites**:
    ```bash
-   apt-get update -y && apt-get install -y curl sudo            # APT
-   dnf install -y --allowerasing curl sudo gnupg2               # DNF (gpg is needed by --prepare)
+   apt-get update && apt-get install -y --no-install-recommends curl ca-certificates  # APT
+   dnf install -y --allowerasing curl gnupg2                                         # DNF
    ```
 
 2. **Download script**:
    ```bash
-   curl -sSL https://raw.githubusercontent.com/[owner]/docker-installer/[commit]/install-docker.sh \
-     -o /tmp/install-docker.sh
+   curl -fsSL https://raw.githubusercontent.com/[owner]/docker-installer/[commit]/install.sh \
+     -o /tmp/install.sh
+   chmod +x /tmp/install.sh
    ```
 
 3. **(RHEL 10 only) Enable CentOS Stream 10 base repos**, then **mock systemctl**
@@ -192,14 +194,7 @@ Every `distros` job runs, in a fresh container:
    ```
    This stub allows `systemctl enable --now` to succeed without a real systemd daemon.
 
-4. **Airgap first (real download, not `--dry-run`)**, so the offline install cannot
-   use a Docker repo configured by an earlier online install:
-   ```bash
-   bash /tmp/install-docker.sh --airgap --prepare \
-     --os [matrix.os] --os-version [matrix.version] --arch [matrix.arch]
-   bash /tmp/install-docker.sh --airgap "/tmp/<prepared-dir>"
-   ```
-   Then verify `docker --version` and `docker compose version`.
+4. **Test offline installation first**. Run `/tmp/install.sh prepare` with the matrix OS, version and architecture in a fresh working directory. Use the base OS repositories to preinstall dependencies required by the local packages, confirm Docker is still absent, then run `/tmp/install.sh offline "$bundle"` with the prepared directory. Verify `docker --version` and `docker compose version`.
 
 5. **Remove Docker** (`apt-get purge` / `rpm -e --nodeps` of docker-ce, docker-ce-cli,
    containerd.io, docker-buildx-plugin, docker-compose-plugin), because the script
@@ -207,7 +202,7 @@ Every `distros` job runs, in a fresh container:
 
 6. **Online install**, then verify again:
    ```bash
-   bash /tmp/install-docker.sh --yes
+   /tmp/install.sh --yes
    ```
 
 Steps 5–6 run even if the airgap steps failed (`if: ${{ !cancelled() }}`), so one run
@@ -217,9 +212,7 @@ reports both modes.
 
 | Variable | Value | Used For |
 |----------|-------|----------|
-| `SCRIPT_URL` | `https://raw.githubusercontent.com/${{github.repository}}/${{github.sha}}/install-docker.sh` | Download latest unified script from current branch/commit |
-
-This ensures every CI run tests the *current* code changes, not main branch code.
+| `SCRIPT_URL` | `https://raw.githubusercontent.com/${{github.repository}}/${{github.sha}}/install.sh` | Download the installer from the commit under test |
 
 ### Fail-Fast Setting
 
@@ -243,17 +236,17 @@ To test locally before pushing:
 # Test on Ubuntu 24.04
 docker run -it -v $PWD:/work ubuntu:24.04 bash
 cd /work
-apt-get update && apt-get install -y curl sudo
-bash install-docker.sh --help   # Syntax check without install
+apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+./install.sh --help
 
 # Test on Fedora 44
 docker run -it -v $PWD:/work fedora:44 bash
 cd /work
-dnf install -y curl sudo
-bash install-docker.sh --help
+dnf install -y --allowerasing curl gnupg2
+./install.sh --help
 
 # Test airgap prepare
-bash install-docker.sh --airgap --prepare --dry-run
+./install.sh prepare --dry-run
 ```
 
 #### Option 2: Act (GitHub Actions locally)
@@ -272,13 +265,13 @@ For quick validation without full CI:
 
 ```bash
 # Syntax check
-bash -n install-docker.sh
+bash -n install.sh
 
 # Dry-run prepare
-bash install-docker.sh --airgap --prepare --dry-run
+./install.sh prepare --dry-run
 
 # Run on current OS (requires sudo)
-# bash install-docker.sh --yes
+# ./install.sh --yes
 ```
 
 ---
@@ -289,12 +282,13 @@ bash install-docker.sh --airgap --prepare --dry-run
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| **APT: "Could not find any package matching docker-ce"** | Distro/version/arch mismatch in prepare | Verify `--os`, `--os-version`, `--arch` match Docker CDN structure |
+| **Prepare cannot find all Docker packages** | Distro/version/architecture mismatch or an unavailable package index | Verify the target parameters and inspect the index URL from the logs |
 | **DNF: "No matching packages found"** | Distro/version/arch mismatch | Verify RPM URL exists; check Fedora version support |
-| **GPG verification fails** | Fingerprint mismatch or gpg not installed | Update `APT_KEY_FINGERPRINT` / `RPM_KEY_FINGERPRINT` constant; install gpg in CI job |
+| **GPG verification fails** | GnuPG is missing or the fingerprint differs from the expected value | Check the prerequisites or confirm Docker's published fingerprint before changing it |
 | **systemctl: command not found** | Container lacks systemd | CI job mocks systemctl; ensure mock is in place |
-| **docker --version fails** | Package not installed (dpkg/rpm error) | Check dpkg/rpm output; verify package manager step |
-| **Permission denied on dpkg/rpm** | Not running with sudo | Verify CI job runs as root or uses sudo |
+| **Offline APT/DNF install failed** | Missing OS dependencies, wrong bundle, or package conflict | Inspect APT or DNF output and verify that the target dependencies are installed |
+| **docker --version fails** | Docker CLI package failed to install | Inspect the package manager output |
+| **Permission denied in package manager** | Insufficient privileges | Verify the job runs as root or uses sudo |
 
 ### Debugging CI Failures
 
@@ -308,12 +302,12 @@ bash install-docker.sh --airgap --prepare --dry-run
 ```bash
 # Edit script locally
 # Test syntax
-bash -n install-docker.sh
+bash -n install.sh
 
 # Test in container matching failing distro
 docker run -it -v $PWD:/work [failed-image] bash
 cd /work
-bash install-docker.sh --help
+./install.sh --help
 
 # If OK, commit and push
 git add .
@@ -329,19 +323,19 @@ git push origin [branch]
 
 ### Release Flow
 
-1. **Create PR** with changes to `install-docker.sh`
+1. **Create PR** with changes to `install.sh`
 2. **CI validates** all 14 distros, 16 install jobs (push to PR triggers `test-install.yml`)
 3. **Code review** + approval
 4. **Merge to main** (fast-forward or squash merge)
 5. **Rolling installs**: users can still curl directly from main branch:
    ```bash
-   curl -sSL https://raw.githubusercontent.com/ongtungduong/docker-installer/main/install-docker.sh | bash
+   curl -sSL https://raw.githubusercontent.com/ongtungduong/docker-installer/main/install.sh | bash
    ```
 6. **Tagged release** (optional, for airgap users): pushing a `v*` tag (or manual
    dispatch with a `version` input) runs `.github/workflows/release.yml`, which:
-   - Builds 28 self-contained airgap bundles (14 distros × amd64/arm64), each a
+   - Builds 28 airgap bundles (14 distros × amd64/arm64), each a
      `.tar.gz` with the Docker packages, `checksums.sha256` (plus `docker.gpg` for
-     RPM bundles), `install-docker.sh`,
+     RPM bundles), `install.sh`,
      and an `INSTALL.txt`
    - Fails the release if fewer than all 28 bundles built (`build` jobs are
      read-only; only the `release` job has `contents: write`, and it attests build
@@ -350,12 +344,7 @@ git push origin [branch]
 
 ### Versioning Strategy
 
-The install script itself is not versioned (curl-from-main stays rolling).
-Tagged releases version the **airgap bundles**, not the script logic. Communicate
-breaking changes via:
-- Update the README with migration notes
-- Add comments in scripts explaining deprecated flags
-- Consider backward-compatible flag parsing
+The URL for `main` tracks the latest installer. Tagged release archives include the installer from that workflow run. Record CLI changes and migration instructions in the README.
 
 ### Rollback
 
@@ -374,8 +363,8 @@ If a commit breaks things:
 
 Typical install time (network-dependent):
 - **Online mode**: 60–90 seconds (apt/dnf + package download)
-- **Airgap prepare**: 120–180 seconds (download 5 packages from CDN)
-- **Airgap install**: 30–60 seconds (dpkg/rpm local install, no network)
+- **Airgap prepare** downloads five packages concurrently from the Docker CDN. Transfer speed and the largest package govern download time.
+- **Airgap install** installs the local packages through APT or DNF with repositories disabled.
 
 ### Network Usage
 
@@ -399,43 +388,8 @@ Typical install time (network-dependent):
 ### Adding New Distro Support
 
 1. **Identify package manager** (apt, dnf, zypper, pacman, etc.)
-2. **Add branch to `detect_os()` and install functions in `run_online()`**
-3. **Add airgap logic to `do_prepare()` if needed**
-4. **Add CI job** (new matrix entry in `.github/workflows/test-install.yml`)
-5. **Test locally** in container for that distro
-6. **Merge when all CI jobs pass**
-
-Example (hypothetical zypper/SUSE):
-
-```bash
-# In install-docker.sh run_online()
-case "$os" in
-    ubuntu|debian|raspbian) install_docker_apt "$os" ;;
-    rhel|centos|fedora)     install_docker_dnf "$os" ;;
-    suse|opensuse)          install_docker_zypper "$os" ;;  # New
-    *) die "Unsupported OS: $os" ;;
-esac
-
-# In install-docker.sh do_prepare() airgap mode
-case "$target_os" in
-    ubuntu|debian|raspbian)
-        ext="deb"
-        base_url="https://download.docker.com/linux/${target_os}/dists/…"
-        ;;
-    fedora|centos|rhel)
-        ext="rpm"
-        base_url="https://download.docker.com/linux/${target_os}/…"
-        ;;
-    suse|opensuse)            # New
-        ext="rpm"
-        base_url="https://download.docker.com/linux/…"  # Verify CDN structure
-        ;;
-esac
-
-# In CI workflow (.github/workflows/test-install.yml)
-strategy:
-  matrix:
-    include:
-      # ... existing ...
-      - { name: "openSUSE Leap 15.6", image: "opensuse/leap:15.6", os: suse, version: "15.6" }
-```
+2. **Update `package_family` and the online installer** for the distro.
+3. **Update `run_prepare`** if the Docker CDN uses a different layout. Check that `run_offline` can install the corresponding package type.
+4. **Add the distro and version to the test matrix** in `.github/workflows/test-install.yml`. Update the release matrix and expected bundle count if the workflow should publish archives for that distro.
+5. **Test locally** in a container for that distro.
+6. **Merge when all CI jobs pass.**

@@ -52,24 +52,26 @@ jobs:
           version="${distro#*-}"
           arch="${{ matrix.arch }}"
 
-          bash install-docker.sh --airgap --prepare --os "$os" --os-version "$version" --arch "$arch"
+          ./install.sh prepare --os "$os" --os-version "$version" --arch "$arch"
 
-          src=$(ls -d docker-*/ | head -1)
           bundle="docker-${os}-${version}-${arch}"
-          mv "$src" "$bundle"
-          cp install-docker.sh "$bundle/install-docker.sh"
+          set -- ./"$bundle"-*/
+          [ "$#" -eq 1 ] && [ -d "$1" ] || { echo "::error::expected one prepared bundle"; exit 1; }
+          mv -- "$1" "$bundle"
+          cp install.sh "$bundle/install.sh"
           printf '%s\n' \
             "Docker Engine airgap bundle — ${os} ${version} (${arch})" \
             "Release: ${VERSION}" \
             "" \
             "Offline install:" \
             "  1. Copy this folder to the target machine." \
-            "  2. Run:  sudo ./install-docker.sh --airgap \"\$(pwd)\"" \
+            "  2. From this folder run: sudo ./install.sh offline ." \
+            "  Required OS dependencies must already be installed." \
             "" \
             "Contents:" \
             "  *.deb / *.rpm       Docker Engine, CLI, containerd, buildx, compose plugins" \
             "  checksums.sha256    package integrity checksums (verified automatically)" \
-            "  install-docker.sh   installer script" \
+            "  install.sh   installer script" \
             > "$bundle/INSTALL.txt"
 
           tar -czf "${bundle}.tar.gz" "$bundle"

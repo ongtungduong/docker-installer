@@ -5,12 +5,12 @@
 **Stable features** (shipped, CI-tested):
 - Online installation via apt (Ubuntu, Debian, Raspberry Pi OS)
 - Online installation via dnf (RHEL, CentOS Stream, Fedora)
-- Airgap prepare mode (download packages on internet-connected machine)
-- Airgap install mode (install from pre-downloaded packages on offline machine)
+- `prepare` downloads packages on a connected host
+- `offline` installs local packages with repositories disabled once required OS dependencies are installed
 - GPG fingerprint verification (apt and dnf)
 - SHA256 checksum validation (airgap mode)
-- Automated CI testing on 15 distributions, 2 package managers
-- Tagged GitHub Releases publishing 28 self-contained airgap bundles (14 distros × amd64/arm64) with checksums
+- Automated CI testing on 14 distro versions across APT and DNF
+- Tagged GitHub Releases publishing 28 airgap archives (14 distros × amd64/arm64) with the installer and checksums
 
 **Current limitations**:
 - No package manager support for zypper (SUSE/openSUSE)
@@ -39,7 +39,7 @@
 
 **Scope**:
 - Add `install_docker_zypper()` function
-- Airgap mode support (prepare + install)
+- Airgap workflow (`prepare` and `offline`)
 - CI: Add openSUSE 15/Tumbleweed to GitHub Actions matrix
 
 **Effort**: Medium (~80 LOC per function; low complexity)
@@ -59,7 +59,7 @@
 
 ### Phase 4: Docker Version Pinning in Airgap (Medium Priority)
 
-**Objective**: Allow `--prepare --version X.Y.Z` to lock specific Docker releases.
+**Objective**: Allow `prepare --version X.Y.Z` to lock specific Docker releases.
 
 **Scope**:
 - Add `--version` flag to airgap prepare mode
@@ -100,7 +100,7 @@
 
 **Why not in scope**:
 - Complexity: cache invalidation, fallback logic, mirror selection
-- Alternative: users run `--prepare` on internal network gateway (simpler)
+- Alternative: users run `prepare` on internal network gateway (simpler)
 
 ---
 
@@ -122,7 +122,7 @@
 |---|---|---|
 | **Distro coverage** | Top 14 Linux distros across apt/dnf | 14/14 ✓ |
 | **Test automation** | 100% CI pass before merge | 16 jobs (14 distros + 2 arm64, each: real airgap install then online install) ✓ |
-| **Script size** | <500 LOC single script | ~439 LOC (unified online + airgap) ✓ |
+| **Installer distribution** | Single executable script | `install.sh` |
 | **Install speed** | <90 seconds on modern hardware | ~30–45 seconds (verified) ✓ |
 | **Security** | GPG verification + checksum validation | apt ✓, dnf ✓, airgap ✓ |
 | **User adoption** | Steady GitHub stars, low issue rate | Tracking |
@@ -133,7 +133,7 @@
 
 | Version | Target | Content |
 |---|---|---|
-| **v1.0** | Q2 2025 | Online + airgap core features, 13 distros (now 15) |
+| **v1.0** | Q2 2025 | Online + airgap core features |
 | **v1.1** | Q3 2025 | DNF fingerprint verification, improved ARM docs |
 | **v1.2** | Q4 2025 | Airgap version pinning, zypper exploration |
 | **v2.0** | 2026+ | zypper support, extended architecture coverage |

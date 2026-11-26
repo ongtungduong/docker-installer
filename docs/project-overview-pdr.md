@@ -9,10 +9,10 @@ Provide fast, reliable shell-script tooling to install Docker Engine and depende
 ## Goals
 
 1. **Simplify Docker setup** — Single command to install, no manual repository configuration or GPG key steps
-2. **Support standard Linux distributions** — Cover 15+ distros across two package managers (apt, dnf)
+2. **Support standard Linux distributions** — Cover 14 distro versions in CI across APT and DNF
 3. **Secure by default** — GPG fingerprint verification, SHA256 checksum validation in offline mode
 4. **Self-service deployment** — No custom packaging, artifact hosting, or infrastructure beyond GitHub
-5. **Automate testing** — CI matrix validates both scripts on all supported distros before merge
+5. **Automate testing** — Run offline and online installations in every CI distro job
 
 ## Non-Goals
 
@@ -33,27 +33,28 @@ Provide fast, reliable shell-script tooling to install Docker Engine and depende
 | Criterion | Measure |
 |-----------|---------|
 | Installation speed | <90 seconds on modern hardware |
-| Script size | <450 LOC for unified script (keep it readable) |
-| GPG/checksum verification | 100% success on valid packages, 100% failure on corrupted/tampered |
-| Distro support | All 15 tested distros pass CI matrix before merge |
-| Error recovery | Cleanup trap removes partial config on failure; no orphaned repos |
-| User experience | One-liner curl for online, 2-command workflow for airgap |
+| Script structure | One readable script with a dedicated function for each mode |
+| GPG/checksum verification | Reject a mismatched fingerprint when checked and reject any checksum mismatch |
+| Distro support | All 16 install jobs pass before merge, covering 14 distro versions and two additional arm64 jobs |
+| Error recovery | Cleanup traps remove temporary artifacts and repository files created by failed installations |
+| User experience | One command for online installation. For airgap, prepare a bundle, transfer it with the installer, then run offline installation. |
 
 ## Architecture Overview
 
 ### Single-Script, Multi-Mode Model
 
-**`install-docker.sh`** (428 LOC)
+**`install.sh`**
+
 - Unified installer supporting both online and offline deployment
 - **Online mode** (default): Uses official Docker repositories, detects OS (`/etc/os-release`), selects apt or dnf, adds Docker GPG key, configures repository, installs packages, manages systemd services and user group permissions. Supports `--yes`, `--version`, `--upgrade` flags.
-- **Airgap mode** (`--airgap` flag): Dual-mode operational pattern:
-  - **Prepare** (`--airgap --prepare`): Auto-detects or accepts OS/version/arch, downloads packages, generates SHA256 checksums
-  - **Install** (`--airgap <dir>`): Verifies checksums, detects `.deb` or `.rpm`, installs via `dpkg` or `rpm`
-  - Dry-run support (`--airgap --prepare --dry-run`) for non-destructive planning
+- **Prepare** (`prepare`): Detects or accepts the target OS, version, and architecture. Downloads packages concurrently and publishes a checksummed bundle.
+- **Offline** (`offline <dir>`): Verifies and installs local packages using APT or DNF with repositories disabled. Required OS dependencies must already be installed.
+- **Preview** (`prepare --dry-run`): Reads the repository index and lists selected files without writing a bundle.
 
 ### Package List
 
-Both scripts install:
+The installer uses five Docker packages.
+
 - `docker-ce` — Docker Engine
 - `docker-ce-cli` — Docker CLI
 - `containerd.io` — Container runtime
@@ -66,7 +67,7 @@ Both scripts install:
 |-----------|-----------|
 | **apt** | GPG key verification using Docker's official fingerprint `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` |
 | **dnf** | RPM key downloaded and verified against `060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35` (dies on mismatch), then `rpm --import` |
-| **Airgap** | SHA256 checksums pre-computed on prepare, required at install (`--allow-unverified` to bypass); RPM bundles also carry a fingerprint-verified `docker.gpg` |
+| **Airgap** | Preparation writes SHA256 checksums. `--allow-unverified` permits installation when the manifest is absent. RPM bundles also include a fingerprint-verified `docker.gpg`. |
 
 ## Supported Platforms
 
@@ -86,24 +87,24 @@ Both scripts install:
 | CentOS Stream | 9, 10 | x86_64, aarch64 |
 | Fedora | 43, 44, 45 | x86_64, aarch64 |
 
-**Total: 14 distros + 2 arm64 = 16 CI install jobs (each runs airgap then online install)** (plus a ShellCheck lint job). Docker also lists s390x and ppc64le for some distros; the script passes these through in `--prepare`, CI covers amd64/arm64 only.
+**Total: 14 distros + 2 arm64 = 16 CI install jobs (each runs airgap then online install)** (plus a ShellCheck lint job). Docker also lists s390x and ppc64le for some distros; the script passes these through in `prepare`, CI covers amd64/arm64 only.
 
 ## Failure Modes & Recovery
 
 | Mode | Cause | Recovery |
 |---|---|---|
-| **GPG verification fails** | Fingerprint mismatch (apt only) | Script dies; cleanup trap removes `/etc/apt/sources.list.d/docker.*` and `/etc/apt/keyrings/docker.asc` |
-| **Package download fails** | Network issue or distro/arch mismatch | Prepare mode attempts every package, tallies failures, then dies at the end if any failed — no partial-dir install possible; the bundle must be complete |
+| **GPG verification fails** | Fingerprint mismatch | The script exits. Its cleanup trap removes temporary artifacts and any online repository files created by this run. |
+| **Package download fails** | Network issue or distro/arch mismatch | Prepare reports failed downloads and discards its temporary files before exiting |
 | **Checksum mismatch** | Corrupted/tampered package | Install mode dies; checksums.sha256 prevents accidental installation |
-| **dpkg/rpm fails** | Dependency or pre-existing package conflict | apt-get install -f -y (dpkg path) attempts automatic fix; user must resolve rpm issues manually |
-| **systemctl enable fails** | systemd not available in container | Soft warning; installation continues (services may not auto-start) |
+| **Offline APT/DNF fails** | Missing OS dependencies, wrong architecture, or package conflict | Resolve the reported dependencies or use the bundle for the correct target |
+| **systemctl enable fails** | systemd is unavailable or a service fails to start | The script exits with an error. Inspect systemd before retrying on the target. |
 
 ## Release Process
 
-1. Edit script(s) locally
+1. Edit `install.sh` locally
 2. Run through full CI matrix on PR (`test-install.yml`, 16 install jobs)
 3. All jobs pass → merge to main
-4. Rolling installs: users curl `install-docker.sh` directly from `main`
+4. Rolling installs: users curl `install.sh` directly from `main`
 5. Tagged installs (optional): pushing a `v*` tag runs `release.yml`, which
    builds 28 airgap bundles (14 distros × amd64/arm64) and publishes them as
    GitHub Release assets with `SHA256SUMS.txt`
@@ -115,7 +116,7 @@ Both scripts install:
 - **zypper support** — SUSE Linux Enterprise, openSUSE (low priority, small user base)
 - **Arch support** — Pacman package manager
 - **ARM detection** — Better automatic architecture mapping for edge devices
-- **Docker version pinning in airgap** — Allow `--prepare --version X.Y.Z` to lock specific releases
+- **Docker version pinning in airgap** — Allow `prepare --version X.Y.Z` to lock specific releases
 - **Systemd socket activation** — Configure Docker to start on-demand
 - **Audit logging** — Log installation decisions and commands to syslog
 
@@ -123,5 +124,5 @@ Both scripts install:
 
 - Airgap prepare requires internet access; no mirror support
 - Airgap DEB bundles provide integrity (checksums) but not authenticity; verify the release `SHA256SUMS.txt`
-- Scripts do not configure Docker daemon settings (users must customize `/etc/docker/daemon.json`)
+- Configure custom Docker daemon settings in `/etc/docker/daemon.json`
 - No automatic Docker storage driver selection for exotic setups (LVM, ZFS, etc.)

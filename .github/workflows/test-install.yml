@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  SCRIPT_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install-docker.sh
+  SCRIPT_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh
 
 jobs:
   lint:
@@ -20,14 +20,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Run shellcheck
-        run: shellcheck install-docker.sh
+      - name: Check installer
+        run: |
+          bash -n install.sh
+          shellcheck install.sh
+          test -x install.sh
+          ./install.sh --help
+          for mode in online prepare offline; do
+            ./install.sh "$mode" --help >/dev/null
+          done
+          if ./install.sh offline >/dev/null 2>&1; then
+            echo "::error::offline accepted a missing package directory"
+            exit 1
+          fi
 
-  # One job per distro. Airgap runs first on a clean container so the offline
-  # install cannot lean on a Docker repo configured by an earlier online install.
-  # Docker is then removed (the script refuses to install over an existing one)
-  # and the online install is tested. Cleanup and online steps run even if the
-  # airgap steps failed, so one run reports both results.
+  # Run offline before online so both install paths start without Docker.
   distros:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
@@ -58,12 +65,14 @@ jobs:
       - name: Install prerequisites
         run: |
           if command -v apt-get >/dev/null; then
-            apt-get update -y && apt-get install -y curl sudo
+            apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
           else
-            dnf install -y --allowerasing curl sudo gnupg2
+            dnf install -y --allowerasing curl gnupg2
           fi
       - name: Download installer
-        run: curl -sSL ${{ env.SCRIPT_URL }} -o /tmp/install-docker.sh
+        run: |
+          curl -fsSL "$SCRIPT_URL" -o /tmp/install.sh
+          chmod +x /tmp/install.sh
       - name: Enable base repos for RHEL 10 (UBI omits iptables-nft, container-selinux)
         if: matrix.os == 'rhel' && matrix.version == '10'
         run: |
@@ -79,12 +88,40 @@ jobs:
         run: printf '#!/bin/bash\nexit 0\n' > /usr/local/bin/systemctl && chmod +x /usr/local/bin/systemctl
       - name: Airgap prepare (real download) then offline install
         run: |
-          cd /tmp
-          bash /tmp/install-docker.sh --airgap --prepare \
+          workdir=$(mktemp -d)
+          chmod 0755 "$workdir"
+          cd "$workdir"
+          /tmp/install.sh prepare \
             --os ${{ matrix.os }} --os-version ${{ matrix.version }} --arch ${{ matrix.arch }}
-          dir=$(ls -d docker-*/ | head -1)
-          echo "Prepared package directory: $dir"
-          bash /tmp/install-docker.sh --airgap "/tmp/${dir}"
+          set -- ./docker-*/
+          test "$#" -eq 1
+          test -d "$1"
+          bundle=$1
+          echo "Prepared package directory: $bundle"
+
+          # Minimal CI containers may lack base OS dependencies. Resolve and
+          # install them before invoking the installer with repositories disabled.
+          deps="$workdir/deps"
+          if command -v apt-get >/dev/null; then
+            mkdir -p "$deps/partial"
+            apt-get -o Dir::Cache::archives="$deps" install -y --no-install-recommends --download-only "$bundle"*.deb
+            set -- "$deps"/*.deb
+            if [ -f "$1" ]; then apt-get install -y "$@"; fi
+          else
+            mkdir "$deps"
+            if [ "${{ matrix.os }}" = fedora ]; then
+              dnf --setopt=destdir="$deps" --setopt=install_weak_deps=False install -y --downloadonly "$bundle"*.rpm
+            else
+              dnf --setopt=install_weak_deps=False install -y --downloadonly --downloaddir="$deps" "$bundle"*.rpm
+            fi
+            set -- "$deps"/*.rpm
+            if [ -f "$1" ]; then dnf install -y "$@"; fi
+          fi
+          if command -v docker >/dev/null; then
+            echo "::error::Docker was installed before the offline test"
+            exit 1
+          fi
+          /tmp/install.sh offline "$bundle"
       - name: Verify Docker (airgap)
         run: docker --version && docker compose version
       - name: Remove Docker before online install
@@ -99,6 +136,6 @@ jobs:
           fi
       - name: Install Docker (online)
         if: ${{ !cancelled() }}
-        run: bash /tmp/install-docker.sh --yes
+        run: /tmp/install.sh --yes
       - name: Verify Docker (online)
         run: docker --version && docker compose version
